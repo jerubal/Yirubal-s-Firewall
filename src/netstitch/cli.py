@@ -1,4 +1,4 @@
-"""NetStitch CLI entrypoint (Phase 1 MVP: scan, serve, report)."""
+"""NetStitch CLI entrypoint (Phase 1 MVP + Phase 2 Differentiators)."""
 
 from __future__ import annotations
 
@@ -9,10 +9,23 @@ import sys
 import threading
 from collections.abc import Sequence
 
-from netstitch.bridge import BridgeServer
+from netstitch.asymmetry import (
+    detect_asymmetry_for_probe,
+    detect_reason_diffs,
+    select_filtered_candidates,
+)
+from netstitch.bridge import BridgeServer, ReverseSyncWorker
 from netstitch.config import ConfigError, NetStitchConfig, load_config
+from netstitch.diff import diff_scans, query_changes
 from netstitch.graph import AssetGraph
 from netstitch.nmap.runner import NmapExecutionError, run_nmap_scan
+from netstitch.oplog import OperatorLog
+from netstitch.probe import (
+    WEB_SCHEMES,
+    TrafficGovernor,
+    fingerprint_port,
+    replay_vhosts_for_port,
+)
 from netstitch.report import render_markdown_report, write_markdown_report
 from netstitch.scope import ScopeAllowlist, ScopeError
 
@@ -32,8 +45,10 @@ def _merge_config(args: argparse.Namespace) -> NetStitchConfig:
         scope=scope,
         exclude=exclude,
         db_path=args.db or base.db_path,
-        concurrency=base.concurrency,
-        per_host_delay_ms=base.per_host_delay_ms,
+        concurrency=getattr(args, "concurrency", None) or base.concurrency,
+        per_host_delay_ms=(
+            args.rate if getattr(args, "rate", None) is not None else base.per_host_delay_ms
+        ),
         jitter_ms=base.jitter_ms,
         nmap_bin=base.nmap_bin,
         nmap_profile=getattr(args, "profile", None) or base.nmap_profile,
@@ -54,6 +69,10 @@ def _merge_config(args: argparse.Namespace) -> NetStitchConfig:
     )
 
 
+def _open_oplog(path: str | None) -> OperatorLog | None:
+    return OperatorLog(path) if path else None
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="netstitch",
@@ -66,6 +85,9 @@ def build_parser() -> argparse.ArgumentParser:
     common.add_argument("--db", help="Path to SQLite asset graph DB")
     common.add_argument("--scope", action="append", default=[], help="Allowlist IP/CIDR/domain (repeatable)")
     common.add_argument("--exclude", action="append", default=[], help="Exclusion IP/CIDR/domain (repeatable)")
+    common.add_argument("--concurrency", type=int, help="Global probe concurrency cap (C2)")
+    common.add_argument("--rate", type=int, help="Per-IP inter-request delay in ms (C2)")
+    common.add_argument("--oplog", help="Append-only redacted UTC JSONL operator log path (FR-19)")
     common.add_argument("--json", action="store_true", help="Emit machine-readable JSON/NDJSON")
 
     scan_p = sub.add_parser("scan", parents=[common], help="Run scoped Nmap discovery into the asset graph")
@@ -76,6 +98,14 @@ def build_parser() -> argparse.ArgumentParser:
     scan_p.add_argument("--dry-run", action="store_true", help="Print planned argv without sending packets")
     scan_p.add_argument("--retry-failed", action="store_true", help="Re-queue previously failed handoffs before scanning")
 
+    probe_p = sub.add_parser("probe", parents=[common], help="Run active fingerprinting, asymmetry & vhost replay")
+    probe_p.add_argument("--probe-ws", action="store_true", help="Attempt WebSocket Upgrade checks (FR-10)")
+    probe_p.add_argument("--probe-filtered", help="Explicit comma-separated filtered ports to probe (FR-11)")
+    probe_p.add_argument("--allow-host-header-on-scoped-ip", action="store_true", help="Replay SAN Host headers to in-scope IPs (FR-12)")
+    probe_p.add_argument("--vhost-cap", type=int, default=50, help="Max candidate vhosts per port")
+    probe_p.add_argument("--reprobe", action="store_true", help="Re-probe ports that already have a verified scheme (C4)")
+    probe_p.add_argument("--dry-run", action="store_true", help="List planned probe targets without sending packets")
+
     serve_p = sub.add_parser("serve", parents=[common], help="Run authenticated localhost bridge server")
     serve_p.add_argument("--bind", help="Bind address (default 127.0.0.1)")
     serve_p.add_argument("--port", type=int, help="Bridge port (default 8765)")
@@ -83,10 +113,30 @@ def build_parser() -> argparse.ArgumentParser:
     serve_p.add_argument("--token-file", help="Path to write mode-0600 bearer token file")
     serve_p.add_argument("--allow-remote-bind", action="store_true", help="Explicitly permit non-loopback bind")
 
+    diff_p = sub.add_parser("diff", parents=[common], help="Compare scans or query change events (FR-14)")
+    diff_p.add_argument("--before", type=int, help="Earlier scan ID")
+    diff_p.add_argument("--after", type=int, help="Later scan ID")
+    diff_p.add_argument("--since", help="Time window (e.g. 1h, 30m, 2d) or UTC ISO timestamp")
+
     report_p = sub.add_parser("report", parents=[common], help="Render deterministic Markdown report")
     report_p.add_argument("--out", help="Write report to file (mode 0600) instead of stdout")
 
     return parser
+
+
+def _parse_optional_ports(raw: str | None) -> list[int] | None:
+    if not raw:
+        return None
+    ports: list[int] = []
+    for tok in raw.split(","):
+        t = tok.strip()
+        if not t:
+            continue
+        p = int(t)
+        if not (1 <= p <= 65535):
+            raise ValueError(f"Port out of range: {p}")
+        ports.append(p)
+    return ports
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -98,6 +148,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     except ConfigError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
+
+    oplog = _open_oplog(args.oplog)
 
     if args.command == "scan":
         try:
@@ -126,6 +178,14 @@ def main(argv: Sequence[str] | None = None) -> int:
                 print(f"error: {exc}", file=sys.stderr)
                 return 1
 
+            if oplog is not None:
+                oplog.append(
+                    "cli_scan",
+                    scan_id=scan_id,
+                    dry_run=bool(args.dry_run),
+                    argv=nmap_argv,
+                )
+
             counts = graph.row_counts()
             payload = {
                 "command": "scan",
@@ -135,14 +195,125 @@ def main(argv: Sequence[str] | None = None) -> int:
                 "hosts_parsed": len(parsed.hosts) if parsed else 0,
                 "row_counts": counts,
             }
-            if args.dry_run:
-                text = f"dry-run scan_id={scan_id}: {' '.join(nmap_argv)}"
-            else:
-                text = (
-                    f"scan_id={scan_id} complete: hosts={counts['host']} "
-                    f"ports={counts['port']} handoffs={counts['handoff']}"
-                )
+            text = (
+                f"dry-run scan_id={scan_id}: {' '.join(nmap_argv)}"
+                if args.dry_run
+                else f"scan_id={scan_id} complete: hosts={counts['host']} ports={counts['port']} handoffs={counts['handoff']}"
+            )
             _emit(payload, as_json=args.json, text=text)
+            return 0
+
+    if args.command == "probe":
+        try:
+            scope = ScopeAllowlist(cfg.scope, cfg.exclude)
+            scope.require_non_empty()
+            explicit_filtered = _parse_optional_ports(args.probe_filtered)
+        except (ScopeError, ValueError) as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 2
+
+        with AssetGraph(cfg.db_path) as graph:
+            with graph._lock:
+                open_rows = graph.conn.execute(
+                    """
+                    SELECT p.id AS port_id, p.host_id, h.addr, p.proto, p.portid,
+                           p.state, p.reason, p.guess_scheme, p.verified
+                    FROM port p JOIN host h ON h.id = p.host_id
+                    WHERE p.state = 'open' AND p.guess_scheme IS NOT NULL
+                    ORDER BY h.addr ASC, p.portid ASC
+                    """
+                ).fetchall()
+            open_candidates = [
+                dict(r) for r in open_rows if args.reprobe or r["verified"] is None
+            ]
+            filtered_candidates = select_filtered_candidates(
+                graph,
+                explicit_ports=explicit_filtered,
+                scheme_map=cfg.port_scheme_map,
+            )
+            candidates = [*open_candidates, *filtered_candidates]
+
+            if args.dry_run:
+                planned = [f"{c['addr']}:{c['portid']} ({c['state']})" for c in candidates]
+                _emit(
+                    {"command": "probe", "dry_run": True, "planned": planned},
+                    as_json=args.json,
+                    text="dry-run probe targets: " + (", ".join(planned) if planned else "none"),
+                )
+                return 0
+
+            governor = TrafficGovernor(
+                max_concurrency=cfg.concurrency,
+                per_host_delay_ms=cfg.per_host_delay_ms,
+                jitter_ms=cfg.jitter_ms,
+            )
+            probed = 0
+            asym_count = 0
+            vhosts_discovered: list[str] = []
+
+            for c in candidates:
+                res = fingerprint_port(
+                    c["addr"],
+                    int(c["portid"]),
+                    scope=scope,
+                    graph=graph,
+                    governor=governor,
+                    guess_hint=c["guess_scheme"],
+                    probe_ws=args.probe_ws,
+                )
+                graph.update_port_verified(int(c["port_id"]), res.verified)
+                probed += 1
+
+                asym = detect_asymmetry_for_probe(
+                    graph,
+                    int(c["host_id"]),
+                    int(c["port_id"]),
+                    addr=str(c["addr"]),
+                    portid=int(c["portid"]),
+                    nmap_state=str(c["state"]),
+                    nmap_reason=c["reason"],
+                    probe_result=res,
+                )
+                if asym is not None:
+                    asym_count += 1
+
+                if res.verified in WEB_SCHEMES:
+                    url_host = f"[{c['addr']}]" if ":" in str(c["addr"]) else str(c["addr"])
+                    scheme = "https" if res.verified in ("https", "h2", "wss") else "http"
+                    graph.enqueue_handoff(int(c["port_id"]), f"{scheme}://{url_host}:{c['portid']}/", vhost="")
+                    if c["state"] == "open":
+                        vh_res = replay_vhosts_for_port(
+                            graph,
+                            int(c["port_id"]),
+                            scope=scope,
+                            governor=governor,
+                            candidate_cap=args.vhost_cap,
+                            allow_host_header_on_scoped_ip=args.allow_host_header_on_scoped_ip,
+                        )
+                        vhosts_discovered.extend(vh_res.discovered_vhosts)
+
+            if oplog is not None:
+                oplog.append(
+                    "cli_probe",
+                    probed=probed,
+                    asymmetric_findings=asym_count,
+                    vhosts_discovered=vhosts_discovered,
+                )
+
+            _emit(
+                {
+                    "command": "probe",
+                    "dry_run": False,
+                    "probed": probed,
+                    "asymmetric_findings": asym_count,
+                    "vhosts_discovered": vhosts_discovered,
+                },
+                as_json=args.json,
+                text=(
+                    f"probe complete: probed={probed} "
+                    f"asymmetric={asym_count} vhosts={len(vhosts_discovered)}"
+                ),
+            )
             return 0
 
     if args.command == "serve":
@@ -154,6 +325,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             return 2
 
         with AssetGraph(cfg.db_path) as graph:
+            worker = ReverseSyncWorker(graph, scope, config=cfg, oplog=oplog)
             try:
                 bridge = BridgeServer(
                     graph,
@@ -163,13 +335,19 @@ def main(argv: Sequence[str] | None = None) -> int:
                     lease_seconds=cfg.lease_seconds,
                     token_file=cfg.token_file,
                     allow_remote_bind=cfg.allow_remote_bind,
+                    on_observe=worker.enqueue,
                 )
             except ValueError as exc:
                 print(f"error: {exc}", file=sys.stderr)
                 return 2
 
+            if oplog is not None:
+                oplog.add_secret(bridge.token)
+                oplog.append("bridge_started", url=bridge.url, token=bridge.token)
+
+            worker.start()
+
             def _handle_stop(_signum: int, _frame: object) -> None:
-                # Invoke shutdown on a helper thread to avoid deadlocking serve_forever().
                 threading.Thread(target=bridge.stop, daemon=True).start()
 
             signal.signal(signal.SIGINT, _handle_stop)
@@ -195,12 +373,42 @@ def main(argv: Sequence[str] | None = None) -> int:
                 bridge.stop()
             finally:
                 bridge.stop()
+                worker.stop()
+            return 0
+
+    if args.command == "diff":
+        with AssetGraph(cfg.db_path) as graph:
+            events: list[dict[str, object]]
+            if args.before is not None and args.after is not None:
+                try:
+                    events = diff_scans(graph, args.before, args.after)
+                    reason_diffs = detect_reason_diffs(graph, args.before, args.after)
+                except ValueError as exc:
+                    print(f"error: {exc}", file=sys.stderr)
+                    return 2
+                if oplog is not None:
+                    oplog.append("cli_diff", before=args.before, after=args.after, count=len(events))
+                payload: dict[str, object] = {
+                    "command": "diff",
+                    "before": args.before,
+                    "after": args.after,
+                    "events": events,
+                    "reason_diffs": reason_diffs,
+                }
+            else:
+                events = query_changes(graph, since=args.since)
+                payload = {"command": "diff", "since": args.since, "events": events}
+
+            text_lines = [f"{e['kind']}: {e['subject']}" for e in events]
+            _emit(payload, as_json=args.json, text="\n".join(text_lines) if text_lines else "No changes.")
             return 0
 
     if args.command == "report":
         with AssetGraph(cfg.db_path) as graph:
             if args.out:
                 out_path = write_markdown_report(graph, args.out)
+                if oplog is not None:
+                    oplog.append("cli_report", output=str(out_path))
                 _emit(
                     {"command": "report", "output": str(out_path)},
                     as_json=args.json,

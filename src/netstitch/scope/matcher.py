@@ -229,6 +229,32 @@ class ScopeAllowlist:
         if self.is_empty:
             raise ScopeError("Scope allowlist is empty; refusing to operate (C1 fail-closed).")
 
+    def is_host_explicitly_allowed(self, host: str) -> bool:
+        """Return True only if `host` matches an explicit domain/IP allow rule (not via DNS fallback).
+
+        Used by FR-12 strict vhost replay so an out-of-scope tenant domain sharing
+        an in-scope IP is not replayed when `allow_host_header_on_scoped_ip=False`.
+        """
+        if self._allow.is_empty:
+            return False
+        try:
+            token = _normalize_host_token(host)
+        except ScopeError:
+            return False
+        try:
+            ip = normalize_ip(token)
+        except ValueError:
+            ip = None
+        if ip is not None:
+            if self._exclude.match_ip(ip) is not None:
+                return False
+            return self._allow.match_ip(ip) is not None
+        if not _validate_domain_labels(token):
+            return False
+        if self._exclude.match_domain(token) is not None:
+            return False
+        return self._allow.match_domain(token) is not None
+
     def check_target(
         self,
         target: str,

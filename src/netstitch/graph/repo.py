@@ -310,6 +310,20 @@ class AssetGraph:
                 port_id, name, source=source, is_wildcard=is_wildcard, seen_at=seen_at
             )
 
+    def update_port_verified(
+        self,
+        port_id: int,
+        verified: str,
+        *,
+        seen_at: str | None = None,
+    ) -> None:
+        ts = seen_at or utc_now()
+        with self.transaction():
+            self.conn.execute(
+                "UPDATE port SET verified = ?, last_seen = ? WHERE id = ?",
+                (verified, ts, port_id),
+            )
+
     def upsert_endpoint(
         self,
         port_id: int,
