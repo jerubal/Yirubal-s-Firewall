@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE nmaprun>
+<nmaprun scanner="nmap" args="nmap -Pn -sV --open -oX - 10.0.0.0/24" version="7.80" xmloutputversion="1.04">
+  <host>
+    <status state="up" reason="user-set"/>
+    <address addr="10.0.0.10" addrtype="ipv4"/>
+    <address addr="AA:BB:CC:DD:EE:01" addrtype="mac" vendor="LabVendor"/>
+    <hostnames>
+      <hostname name="Web01.Lab.Local." type="PTR"/>
+    </hostnames>
+    <ports>
+      <port protocol="tcp" portid="22">
+        <state state="open" reason="syn-ack"/>
+        <service name="ssh" product="OpenSSH" version="8.2p1" ostype="Linux">
+          <cpe>cpe:/a:openbsd:openssh:8.2p1</cpe>
+        </service>
+      </port>
+      <port protocol="tcp" portid="80">
+        <state state="open" reason="syn-ack"/>
+        <service name="http" product="nginx" version="1.18.0">
+          <cpe>cpe:/a:igor_sysoev:nginx:1.18.0</cpe>
+        </service>
+      </port>
+      <port protocol="tcp" portid="8443">
+        <state state="open" reason="syn-ack"/>
+        <service name="http" tunnel="ssl" product="nginx" version="1.18.0"/>
+      </port>
+      <port protocol="tcp" portid="9200">
+        <state state="open" reason="syn-ack"/>
+        <service name="unknown"/>
+      </port>
+      <port protocol="tcp" portid="10250">
+        <state state="open" reason="syn-ack"/>
+      </port>
+    </ports>
+  </host>
+  <host>
+    <status state="up" reason="user-set"/>
+    <address addr="2001:db8::5" addrtype="ipv6"/>
+    <ports>
+      <port protocol="tcp" portid="443">
+        <state state="open" reason="syn-ack"/>
+        <service name="ssl/http" product="Caddy" version="2.7"/>
+      </port>
+    </ports>
+    <os>
+      <osmatch name="Linux 5.x">
+        <osclass osfamily="Linux"/>
+      </osmatch>
+    </os>
+  </host>
+</nmaprun>

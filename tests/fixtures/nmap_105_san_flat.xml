@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE nmaprun>
+<nmaprun scanner="nmap" args="nmap -Pn -sV --script ssl-cert -oX - 10.0.0.30" version="7.94" xmloutputversion="1.05">
+  <host>
+    <status state="up" reason="user-set"/>
+    <address addr="10.0.0.30" addrtype="ipv4"/>
+    <ports>
+      <port protocol="tcp" portid="443">
+        <state state="open" reason="syn-ack"/>
+        <service name="https" product="Apache" version="2.4.57"/>
+        <script id="ssl-cert" output="Subject: commonName=portal.example.com&#xa;Subject Alternative Name: DNS:portal.example.com, DNS:*.staging.example.com&#xa;"/>
+      </port>
+      <port protocol="tcp" portid="9443">
+        <state state="open" reason="syn-ack"/>
+        <service name="http" tunnel="ssl"/>
+        <script id="ssl-cert" output="Subject: commonName=CN-Only.Example.COM/organizationName=Lab">
+          <table key="subject">
+            <elem key="commonName">CN-Only.Example.COM</elem>
+          </table>
+        </script>
+      </port>
+    </ports>
+  </host>
+</nmaprun>

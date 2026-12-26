@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE nmaprun>
+<nmaprun scanner="nmap" args="nmap -Pn -sV --script ssl-cert -oX - 10.0.0.20" version="7.94" xmloutputversion="1.05">
+  <host>
+    <status state="up" reason="user-set"/>
+    <address addr="10.0.0.20" addrtype="ipv4"/>
+    <ports>
+      <port protocol="tcp" portid="8443">
+        <state state="open" reason="syn-ack"/>
+        <service name="http" tunnel="ssl" product="nginx" version="1.24.0"/>
+        <script id="ssl-cert" output="Subject: commonName=edge.example.com">
+          <table key="extensions">
+            <table>
+              <elem key="name">X509v3 Subject Alternative Name</elem>
+              <elem key="value">DNS:api.example.com, DNS:*.dev.example.com, IP Address:10.0.0.20, DNS:API.example.com.</elem>
+            </table>
+          </table>
+          <table key="subject">
+            <elem key="commonName">edge.example.com</elem>
+          </table>
+        </script>
+        <script id="ssl-enum-ciphers" output="TLSv1.3: ciphers: TLS_AES_256_GCM_SHA384">
+          <table key="TLSv1.3">
+            <elem key="fake_san">DNS:should-not-be-extracted.example.com</elem>
+          </table>
+        </script>
+      </port>
+    </ports>
+  </host>
+</nmaprun>
