@@ -26,8 +26,15 @@ from netstitch.probe import (
     fingerprint_port,
     replay_vhosts_for_port,
 )
-from netstitch.report import render_markdown_report, write_markdown_report
+from netstitch.provenance import get_endpoint_provenance, list_provenance
+from netstitch.report import (
+    render_html_report,
+    render_markdown_report,
+    write_html_report,
+    write_markdown_report,
+)
 from netstitch.scope import ScopeAllowlist, ScopeError
+from netstitch.watch import LockfileError, WatchRunner
 
 
 def _emit(payload: dict[str, object], *, as_json: bool, text: str) -> None:
@@ -118,7 +125,22 @@ def build_parser() -> argparse.ArgumentParser:
     diff_p.add_argument("--after", type=int, help="Later scan ID")
     diff_p.add_argument("--since", help="Time window (e.g. 1h, 30m, 2d) or UTC ISO timestamp")
 
-    report_p = sub.add_parser("report", parents=[common], help="Render deterministic Markdown report")
+    watch_p = sub.add_parser("watch", parents=[common], help="Run headless continuous scan/diff/prune loop (FR-15)")
+    watch_p.add_argument("targets", nargs="*", help="Target IPs, CIDRs, or hostnames")
+    watch_p.add_argument("--profile", choices=["standard", "full_state"], help="Nmap scan profile")
+    watch_p.add_argument("--ports", help="Port spec (e.g. top-1000, all, 80,443)")
+    watch_p.add_argument("--max-rate", type=int, help="Nmap --max-rate cap (C2)")
+    watch_p.add_argument("--interval", type=int, default=3600, help="Interval between cycles in seconds")
+    watch_p.add_argument("--once", action="store_true", help="Run a single watch cycle (cron friendly)")
+    watch_p.add_argument("--retention-days", type=int, default=14, help="Prune raw scan observations older than N days")
+    watch_p.add_argument("--lock-file", help="Path to exclusive single-instance lockfile")
+    watch_p.add_argument("--dry-run", action="store_true", help="Plan watch cycle without sending packets")
+
+    prov_p = sub.add_parser("provenance", parents=[common], help="Inspect endpoint provenance chains (FR-13)")
+    prov_p.add_argument("--endpoint-id", type=int, help="Inspect a single endpoint ID")
+
+    report_p = sub.add_parser("report", parents=[common], help="Render deterministic Markdown or HTML report")
+    report_p.add_argument("--format", choices=["markdown", "html"], default="markdown", help="Report format")
     report_p.add_argument("--out", help="Write report to file (mode 0600) instead of stdout")
 
     return parser
@@ -403,23 +425,90 @@ def main(argv: Sequence[str] | None = None) -> int:
             _emit(payload, as_json=args.json, text="\n".join(text_lines) if text_lines else "No changes.")
             return 0
 
+    if args.command == "watch":
+        try:
+            scope = ScopeAllowlist(cfg.scope, cfg.exclude)
+            scope.require_non_empty()
+        except ScopeError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 2
+
+        if not args.targets:
+            print("error: at least one target is required for watch", file=sys.stderr)
+            return 2
+
+        with AssetGraph(cfg.db_path) as graph:
+            watcher = WatchRunner(
+                graph,
+                scope,
+                args.targets,
+                config=cfg,
+                lock_path=args.lock_file,
+                interval_seconds=args.interval,
+                retention_days=args.retention_days,
+                oplog=oplog,
+                on_cycle=(
+                    (lambda s: _emit(s, as_json=True, text=""))
+                    if args.json
+                    else (
+                        lambda s: print(
+                            f"watch cycle scan_id={s['scan_id']} changes={s['changes_emitted']} pruned={s['pruned']}",
+                            flush=True,
+                        )
+                    )
+                ),
+            )
+
+            def _stop_watch(_signum: int, _frame: object) -> None:
+                watcher.request_stop()
+
+            signal.signal(signal.SIGINT, _stop_watch)
+            if hasattr(signal, "SIGTERM"):
+                signal.signal(signal.SIGTERM, _stop_watch)
+
+            try:
+                watcher.run(once=args.once, dry_run=args.dry_run)
+            except (LockfileError, ScopeError, NmapExecutionError) as exc:
+                print(f"error: {exc}", file=sys.stderr)
+                return 1
+            return 0
+
+    if args.command == "provenance":
+        with AssetGraph(cfg.db_path) as graph:
+            if args.endpoint_id is not None:
+                entry = get_endpoint_provenance(graph, args.endpoint_id)
+                if entry is None:
+                    print(f"error: endpoint {args.endpoint_id} not found", file=sys.stderr)
+                    return 1
+                _emit({"command": "provenance", "chain": entry}, as_json=args.json, text=str(entry["chain_str"]))
+                return 0
+            items = list_provenance(graph)
+            text = "\n".join(str(i["chain_str"]) for i in items) if items else "No endpoints recorded."
+            _emit({"command": "provenance", "items": items}, as_json=args.json, text=text)
+            return 0
+
     if args.command == "report":
         with AssetGraph(cfg.db_path) as graph:
+            is_html = args.format == "html"
             if args.out:
-                out_path = write_markdown_report(graph, args.out)
+                out_path = (
+                    write_html_report(graph, args.out)
+                    if is_html
+                    else write_markdown_report(graph, args.out)
+                )
                 if oplog is not None:
-                    oplog.append("cli_report", output=str(out_path))
+                    oplog.append("cli_report", output=str(out_path), format=args.format)
                 _emit(
-                    {"command": "report", "output": str(out_path)},
+                    {"command": "report", "format": args.format, "output": str(out_path)},
                     as_json=args.json,
                     text=f"Report written to {out_path}",
                 )
             else:
-                md = render_markdown_report(graph)
+                rendered = render_html_report(graph) if is_html else render_markdown_report(graph)
                 if args.json:
-                    _emit({"command": "report", "markdown": md}, as_json=True, text="")
+                    _emit({"command": "report", "format": args.format, "content": rendered}, as_json=True, text="")
                 else:
-                    print(md, end="")
+                    print(rendered, end="")
             return 0
 
     return 2

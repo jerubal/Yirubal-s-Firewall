@@ -16,6 +16,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from netstitch.graph.repo import AssetGraph
 from netstitch.graph.schema import SCHEMA_VERSION
+from netstitch.provenance import get_endpoint_provenance, list_provenance
 from netstitch.scope import ScopeAllowlist, ScopeError, validate_nmap_target, validate_port_list
 from netstitch.scope.matcher import Resolver, normalize_ip
 
@@ -284,6 +285,24 @@ class BridgeServer:
                         200,
                         {"lease_seconds": bridge.lease_seconds, "items": items},
                     )
+                    return
+
+                if parsed.path == "/provenance":
+                    qs = parse_qs(parsed.query)
+                    raw_eid = qs.get("endpoint_id", [None])[0]
+                    if raw_eid is None:
+                        self._send_json(200, {"items": list_provenance(bridge.graph)})
+                        return
+                    try:
+                        eid = int(raw_eid)
+                    except ValueError:
+                        self._send_json(400, {"error": "invalid_endpoint_id"})
+                        return
+                    entry = get_endpoint_provenance(bridge.graph, eid)
+                    if entry is None:
+                        self._send_json(404, {"error": "endpoint_not_found"})
+                        return
+                    self._send_json(200, {"chain": entry})
                     return
 
                 self._send_json(404, {"error": "not_found"})
