@@ -91,3 +91,35 @@ jobs:
         run: |
           docker run --rm netstitch:ci --version
           docker run --rm netstitch:ci scan --db /tmp/smoke.db --scope 10.0.0.0/24 --dry-run --json 10.0.0.10
+
+  e2e-lab:
+    name: Live Docker Lab E2E (real Nmap + TLS h2 + SAN vhosts)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Boot isolated Docker verification lab
+        working-directory: lab
+        run: |
+          mkdir -p out
+          docker compose build web-tls netstitch
+          docker compose up -d web-http web-tls decoy-tcp ws-echo h2c-server
+
+      - name: Run live E2E verification inside lab network
+        working-directory: lab
+        run: |
+          docker compose run --rm --entrypoint python \
+            -v "${PWD}/verify_e2e.py:/verify_e2e.py:ro" \
+            netstitch /verify_e2e.py
+
+      - name: Show lab container logs on failure
+        if: failure()
+        working-directory: lab
+        run: docker compose logs --no-color
+
+      - name: Tear down lab
+        if: always()
+        working-directory: lab
+        run: docker compose down -v

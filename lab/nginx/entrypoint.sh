@@ -5,7 +5,6 @@ CERT_DIR="/etc/nginx/certs"
 mkdir -p "$CERT_DIR"
 
 if [ ! -f "$CERT_DIR/lab.crt" ]; then
-    apk add --no-cache openssl >/dev/null
     cat > /tmp/san.cnf <<'EOF'
 [req]
 distinguished_name = req_distinguished_name
