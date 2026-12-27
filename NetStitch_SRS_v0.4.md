@@ -1,7 +1,7 @@
 # Software Requirements Specification — NetStitch
 
 **Unified Network–Web Attack Surface Stitching Tool**  
-**Version:** 0.4 (Draft — Review Fixes Applied)  
+**Version:** 0.4 (Final — Implemented & CI-Verified)  
 **Date:** December 2026  
 **Supersedes:** [NetStitch_SRS_v0.3.pdf](./NetStitch_SRS_v0.3.pdf)
 
@@ -452,16 +452,15 @@ Full executable DDL is provided in [Appendix A](#appendix-a-sqlite-schema-v1-ddl
 
 ---
 
-## 10. Open Decisions
+## 10. Decisions (Resolved for v0.4 / v1.0 Baseline)
 
-### Proposed Resolved (for confirmation at freeze)
-1. **Extension transport:** **Authenticated localhost HTTP/JSON bridge** (`FR-8`) with `leased` state and bearer token (preferred over file-based handoff: survives Burp restarts cleanly and supports `FR-4` reverse sync).
-2. **Session source (`FR-9`):** **Named auth profile / "master request" with explicit origin scope** (preferred over reading Burp's cookie jar: deterministic, supports `Authorization: Bearer` JWTs and custom headers, and prevents cross-origin leakage).
+All pre-freeze decisions are resolved and match the CI-verified implementation:
 
-### Remaining Decisions Before Implementation Freeze
-3. **Default Nmap port set & rate flags (`FR-1`):** Confirm default for `standard` `/24` scans — proposed: `--top-ports 1000 --max-rate 100 -T3 --script-timeout 15s`.
-4. **Minimum runtime baseline (§2.4):** Confirm **Nmap ≥ 7.80 (XML `1.04+`)** and **Burp ≥ 2023.1 (Java 17 bytecode)** vs. bumping baseline to Nmap ≥ 7.91 / Burp ≥ 2024.x (Java 21).
-5. **Filtered-port re-probe policy (`FR-11`):** Confirm default behavior when `--probe-filtered` is omitted — proposed: probe *only* filtered ports present in the curated web-port map (never all 1,000+ filtered ports).
+1. **Extension transport:** **Authenticated localhost HTTP/JSON bridge** (`FR-8`) with `leased` state, 256-bit bearer token, anti-CSRF/DNS-rebinding checks, and `FR-4` reverse sync.
+2. **Session source (`FR-9`):** **Named auth profile / "master request" with explicit origin scope** (`src/netstitch/session.py` and `burp-ext/.../SessionProfile.java` via `NETSTITCH_SESSION_FILE`), keeping secrets in memory only and supporting cookies, `Authorization: Bearer` JWTs, and custom auth headers.
+3. **Default Nmap port set & rate flags (`FR-1`):** `--top-ports 1000 --max-rate 100 -T3 --script-timeout 15s --scan-delay 100ms` (overridable via CLI/TOML).
+4. **Minimum runtime baseline (§2.4):** **Nmap ≥ 7.80 (XML `1.04+`)**, **Python ≥ 3.11**, and **Burp ≥ 2023.1 (Java 17 bytecode, Montoya API `2023.1`)**.
+5. **Filtered-port re-probe policy (`FR-11`):** Default probes *only* filtered ports present in the curated web-port map (overridable via `--probe-filtered`).
 
 ---
 
