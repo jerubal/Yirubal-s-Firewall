@@ -9,6 +9,7 @@ import sys
 import threading
 from collections.abc import Sequence
 
+from netstitch import __version__
 from netstitch.asymmetry import (
     detect_asymmetry_for_probe,
     detect_reason_diffs,
@@ -85,6 +86,7 @@ def build_parser() -> argparse.ArgumentParser:
         prog="netstitch",
         description="Unified Network-Web Attack Surface Stitching Tool",
     )
+    parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     sub = parser.add_subparsers(dest="command", required=True)
 
     common = argparse.ArgumentParser(add_help=False)

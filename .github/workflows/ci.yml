@@ -60,9 +60,9 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v6
         with:
-          gradle-version: "8.10.2"
+          gradle-version: "9.9.4"
 
-      - name: Compile Burp extension JAR
+      - name: Compile and test Burp extension JAR
         working-directory: burp-ext
         run: gradle --no-daemon build
 
@@ -72,3 +72,22 @@ jobs:
           name: netstitch-burp-ext
           path: burp-ext/build/libs/*.jar
           if-no-files-found: error
+
+  docker-smoke:
+    name: Docker image & CLI smoke test
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Validate lab mock services syntax
+        run: python3 -m py_compile lab/services/mock_services.py
+
+      - name: Build NetStitch Docker image
+        run: docker build -t netstitch:ci .
+
+      - name: Verify CLI version and dry-run inside container
+        run: |
+          docker run --rm netstitch:ci --version
+          docker run --rm netstitch:ci scan --db /tmp/smoke.db --scope 10.0.0.0/24 --dry-run --json 10.0.0.10

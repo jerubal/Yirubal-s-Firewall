@@ -51,6 +51,13 @@ class TestReportAndCLI(unittest.TestCase):
                 out = write_markdown_report(graph, Path(tmp) / "report.md", generated_at=ts)
                 self.assertEqual(out.read_text(encoding="utf-8"), md1)
 
+    def test_cli_version_flag(self) -> None:
+        out_buf = io.StringIO()
+        with redirect_stdout(out_buf), self.assertRaises(SystemExit) as ctx:
+            cli_main(["--version"])
+        self.assertEqual(ctx.exception.code, 0)
+        self.assertIn("netstitch 0.1.0", out_buf.getvalue())
+
     def test_cli_scan_dry_run_and_report_json(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             db = str(Path(tmp) / "eng.db")
