@@ -1,0 +1,35 @@
+# NetStitch example configuration (SRS v0.4 §5.1)
+# Copy to netstitch.toml (gitignored) and customize for your authorized engagement.
+
+# REQUIRED — fail-closed: NetStitch refuses to run without an explicit scope.
+scope = ["10.99.0.0/24", "*.lab.local"]
+exclude = ["10.99.0.1"]
+
+# Single-file SQLite asset graph (created with mode 0600 on POSIX).
+db_path = "engagement.db"
+
+[rate_limits]
+concurrency = 8
+per_host_delay_ms = 100
+jitter_ms = 10
+
+[nmap]
+bin = "nmap"
+profile = "standard"        # "standard" (--open) | "full_state" (keeps filtered/closed for FR-11)
+port_spec = "top-1000"      # "top-N", "all", or comma-separated list/ranges e.g. "80,443,8000-8500"
+max_rate = 100
+scan_delay_ms = 100
+timing = "T3"               # T0..T5
+script_timeout = "15s"
+timeout_seconds = 300
+
+# Optional overrides merged on top of built-in DEFAULT_PORT_SCHEME_MAP.
+[port_scheme_map]
+# "8181" = "https"
+
+[bridge]
+bind = "127.0.0.1"          # Loopback-only by default (FR-8 / NFR-6).
+port = 8765
+lease_seconds = 60
+token_file = "netstitch.bridge.token"
+allow_remote_bind = false

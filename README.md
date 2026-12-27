@@ -35,3 +35,9 @@ Without external packages (stdlib only):
 ```bash
 python -m unittest discover -s tests -t . -v
 ```
+
+## Configuration, CI & Isolated Docker Lab
+
+- Example config: [netstitch.toml.example](./netstitch.toml.example)
+- CI pipeline: [.github/workflows/ci.yml](./.github/workflows/ci.yml) (Python `3.11`–`3.13` `pytest` + `defusedxml` + coverage gates, and JDK 17 Gradle build for `burp-ext/`)
+- Isolated Docker verification lab: [lab/README.md](./lab/README.md) (`nginx` HTTP, TLS/`h2` + SAN vhosts, TCP echo, WebSocket, `h2c`, and containerized `netstitch` + `nmap`)
