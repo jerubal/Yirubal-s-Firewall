@@ -57,7 +57,42 @@ _HTTPS_SERVICE_NAMES = frozenset(
     }
 )
 
-_UNKNOWN_MARKERS = frozenset({"", "unknown", "tcpwrapped"})
+_DEFINITE_NON_WEB_SERVICES = frozenset(
+    {
+        "ssh",
+        "ftp",
+        "ftps",
+        "sftp",
+        "smtp",
+        "smtps",
+        "submission",
+        "imap",
+        "imaps",
+        "pop3",
+        "pop3s",
+        "domain",
+        "dns",
+        "mysql",
+        "postgresql",
+        "ms-sql-s",
+        "oracle",
+        "redis",
+        "mongodb",
+        "memcached",
+        "ms-wbt-server",
+        "rdp",
+        "vnc",
+        "microsoft-ds",
+        "netbios-ssn",
+        "smb",
+        "telnet",
+        "snmp",
+        "ntp",
+        "kerberos-sec",
+        "ldap",
+        "ldaps",
+    }
+)
 
 
 def guess_scheme(
@@ -73,7 +108,7 @@ def guess_scheme(
     tun = (tunnel or "").strip().lower()
     is_tls = tun == "ssl" or svc.startswith("ssl/")
 
-    # 1. Explicit service metadata.
+    # 1. Explicit web service metadata.
     if svc in _HTTPS_SERVICE_NAMES:
         return "https"
     if svc in _HTTP_SERVICE_NAMES:
@@ -83,12 +118,15 @@ def guess_scheme(
     if "http" in svc and "smtp" not in svc:
         return "https" if is_tls else "http"
 
-    # 2. Unknown/missing service falls back to curated port->scheme map.
-    if svc in _UNKNOWN_MARKERS or svc.endswith("?"):
-        mapped = port_map.get(portid)
-        if mapped is None:
-            return None
+    # 2. Definite non-web services never become HTTP guesses.
+    if svc in _DEFINITE_NON_WEB_SERVICES:
+        return None
+
+    # 3. Curated port->scheme map (also covers bogus Nmap table names such as
+    #    8081='blackice-icecap', 8500='fmtp', 9000='cslistener', 9200='wap-wsp').
+    mapped = port_map.get(portid)
+    if mapped is not None:
         return "https" if is_tls else mapped
 
-    # 3. Known non-web service (ssh, ftp, mysql, redis, etc.).
+    # 4. Unknown/non-mapped service.
     return None
