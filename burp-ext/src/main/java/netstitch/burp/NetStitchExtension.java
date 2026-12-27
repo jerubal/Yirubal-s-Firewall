@@ -30,6 +30,7 @@ public final class NetStitchExtension implements BurpExtension {
     private ScheduledExecutorService scheduler;
     private MontoyaApi api;
     private BridgeClient bridge;
+    private SessionProfile sessionProfile;
 
     @Override
     public void initialize(MontoyaApi api) {
@@ -44,6 +45,10 @@ public final class NetStitchExtension implements BurpExtension {
             return;
         }
         this.bridge = new BridgeClient(bridgeUrl, token);
+        this.sessionProfile = loadSessionProfile();
+        if (this.sessionProfile != null) {
+            api.logging().logToOutput("NetStitch loaded origin-scoped session profile: " + this.sessionProfile);
+        }
 
         this.scheduler = Executors.newSingleThreadScheduledExecutor(r -> {
             Thread t = new Thread(r, "netstitch-bridge-poller");
@@ -99,6 +104,7 @@ public final class NetStitchExtension implements BurpExtension {
                 HttpRequestResponse rr = api.http().sendRequest(req);
                 if (rr != null && rr.response() != null) {
                     api.siteMap().add(rr);
+                    maybeReplayWithSession(item, req, rr);
                     reportRedirectIfPresent(item, rr);
                     ackIds.add(item.id);
                 } else {
@@ -121,18 +127,46 @@ public final class NetStitchExtension implements BurpExtension {
         }
     }
 
+    private void maybeReplayWithSession(HandoffItem item, HttpRequest baseReq, HttpRequestResponse rr) {
+        if (sessionProfile == null) {
+            return;
+        }
+        int status = rr.response().statusCode();
+        String location = findHeaderValue(rr, "Location");
+        if (!SessionProfile.shouldReplay(status, location)) {
+            return;
+        }
+        String scopeTarget = item.vhost.isEmpty() ? item.url : item.originScope;
+        if (!sessionProfile.matchesUrl(scopeTarget)) {
+            return;
+        }
+        HttpRequest authed = baseReq;
+        for (java.util.Map.Entry<String, String> entry : sessionProfile.headers().entrySet()) {
+            authed = authed.withUpdatedHeader(entry.getKey(), entry.getValue());
+        }
+        HttpRequestResponse authedRr = api.http().sendRequest(authed);
+        if (authedRr != null && authedRr.response() != null) {
+            api.siteMap().add(authedRr);
+            api.logging().logToOutput(
+                    "NetStitch replayed session profile '" + sessionProfile.name + "' for " + scopeTarget);
+        }
+    }
+
+    private static String findHeaderValue(HttpRequestResponse rr, String name) {
+        for (HttpHeader header : rr.response().headers()) {
+            if (name.equalsIgnoreCase(header.name())) {
+                return header.value();
+            }
+        }
+        return null;
+    }
+
     private void reportRedirectIfPresent(HandoffItem item, HttpRequestResponse rr) {
         int status = rr.response().statusCode();
         if (status < 300 || status >= 400) {
             return;
         }
-        String location = null;
-        for (HttpHeader header : rr.response().headers()) {
-            if ("Location".equalsIgnoreCase(header.name())) {
-                location = header.value();
-                break;
-            }
-        }
+        String location = findHeaderValue(rr, "Location");
         if (location == null || location.isBlank()) {
             return;
         }
@@ -204,5 +238,24 @@ public final class NetStitchExtension implements BurpExtension {
             return null;
         }
         return null;
+    }
+
+    private SessionProfile loadSessionProfile() {
+        String sessionFile = setting("netstitch.session.file", "NETSTITCH_SESSION_FILE", "");
+        if (sessionFile.isEmpty()) {
+            return null;
+        }
+        try {
+            Path path = Path.of(sessionFile);
+            if (!Files.exists(path)) {
+                api.logging().logToError("NetStitch session file not found: " + sessionFile);
+                return null;
+            }
+            return SessionProfile.loadFromFile(path);
+        } catch (IOException | RuntimeException ex) {
+            api.logging().logToError(
+                    "NetStitch failed to load session profile: " + ex.getClass().getSimpleName());
+            return null;
+        }
     }
 }

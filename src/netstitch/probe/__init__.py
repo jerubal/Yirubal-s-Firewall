@@ -1,6 +1,6 @@
 """Active fingerprinting, vhost replay, and traffic governance (FR-10, FR-12, FR-18)."""
 
-from .fingerprint import WEB_SCHEMES, FingerprintResult, fingerprint_port
+from .fingerprint import WEB_SCHEMES, FingerprintResult, extract_sans_from_der, fingerprint_port
 from .ratelimit import TrafficGovernor
 from .vhost import (
     NormalizedResponse,
@@ -18,6 +18,7 @@ __all__ = [
     "VhostReplayResult",
     "WEB_SCHEMES",
     "compute_dynamic_line_mask",
+    "extract_sans_from_der",
     "fingerprint_port",
     "is_material_difference",
     "normalize_response",

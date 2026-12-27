@@ -19,6 +19,7 @@ Set via environment variables or JVM system properties before launching Burp:
 - `NETSTITCH_BRIDGE_URL` / `-Dnetstitch.bridge.url` (default: `http://127.0.0.1:8765`)
 - `NETSTITCH_TOKEN_FILE` / `-Dnetstitch.token.file` (default: `netstitch.bridge.token`)
 - `NETSTITCH_TOKEN` / `-Dnetstitch.token` (optional direct bearer token override)
+- `NETSTITCH_SESSION_FILE` / `-Dnetstitch.session.file` (optional `FR-9` mode-`0600` JSON auth profile with `name`, `origin_scope`, and `headers`; secrets remain in memory and are never logged)
 
 ## WSL2 Note
 

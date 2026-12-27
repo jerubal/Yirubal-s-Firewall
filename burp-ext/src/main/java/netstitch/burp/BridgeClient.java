@@ -157,7 +157,7 @@ public final class BridgeClient {
         return -1;
     }
 
-    private static int findMatchingDelimiter(String s, int start, char open, char close) {
+    static int findMatchingDelimiter(String s, int start, char open, char close) {
         int depth = 0;
         boolean inString = false;
         boolean escaped = false;

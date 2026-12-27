@@ -28,6 +28,50 @@ _MAX_READ_BYTES = 8192
 CertSanExtractor = Callable[[bytes], tuple[ParsedSan, ...]]
 
 
+def extract_sans_from_der(der_bytes: bytes) -> tuple[ParsedSan, ...]:
+    """Extract DNS/IP SANs (with CN fallback) from DER X.509 cert bytes.
+
+    Uses optional `cryptography` package when installed; returns () otherwise
+    because Python stdlib returns {} from getpeercert(False) under CERT_NONE.
+    """
+    try:
+        from cryptography import x509
+        from cryptography.x509.oid import NameOID
+    except ImportError:
+        return ()
+
+    try:
+        cert = x509.load_der_x509_certificate(der_bytes)
+    except ValueError:
+        return ()
+
+    sans: list[ParsedSan] = []
+    seen: set[tuple[str, str]] = set()
+    try:
+        ext = cert.extensions.get_extension_for_class(x509.SubjectAlternativeName)
+        for dns in ext.value.get_values_for_type(x509.DNSName):
+            cleaned = dns.strip().lower().rstrip(".")
+            if cleaned and ("dns", cleaned) not in seen:
+                seen.add(("dns", cleaned))
+                sans.append(ParsedSan(value=cleaned, kind="dns", is_wildcard=cleaned.startswith("*.")))
+        for ip_obj in ext.value.get_values_for_type(x509.IPAddress):
+            ip_str = str(ip_obj)
+            if ("ip", ip_str) not in seen:
+                seen.add(("ip", ip_str))
+                sans.append(ParsedSan(value=ip_str, kind="ip", is_wildcard=False))
+    except x509.ExtensionNotFound:
+        pass
+
+    if not sans:
+        for attr in cert.subject.get_attributes_for_oid(NameOID.COMMON_NAME):
+            val = str(attr.value).strip().lower().rstrip(".")
+            if val and ("cn", val) not in seen:
+                seen.add(("cn", val))
+                sans.append(ParsedSan(value=val, kind="cn", is_wildcard=val.startswith("*.")))
+
+    return tuple(sans)
+
+
 @dataclass(frozen=True, slots=True)
 class FingerprintResult:
     """Result of actively fingerprinting a single host:port."""
@@ -336,6 +380,7 @@ def fingerprint_port(
     ip = decision.resolved_ip
     effective_sni = sni if sni else (None if _is_ip_literal(target) else target)
     active_gov = governor or TrafficGovernor()
+    san_extractor = cert_san_extractor if cert_san_extractor is not None else extract_sans_from_der
 
     def _run_probes() -> FingerprintResult:
         conn_err: str | None = None
@@ -352,7 +397,7 @@ def fingerprint_port(
                 timeout=timeout,
                 probe_ws=probe_ws,
                 ws_path=ws_path,
-                cert_san_extractor=cert_san_extractor,
+                cert_san_extractor=san_extractor,
             )
             if tls_res is not None:
                 return tls_res
@@ -422,7 +467,7 @@ def fingerprint_port(
                 timeout=timeout,
                 probe_ws=probe_ws,
                 ws_path=ws_path,
-                cert_san_extractor=cert_san_extractor,
+                cert_san_extractor=san_extractor,
             )
             if tls_res is not None:
                 return tls_res
