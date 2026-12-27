@@ -277,6 +277,27 @@ def replay_vhosts_for_port(
             skipped_wildcard += 1
             continue
 
+        # C1 hard rule: explicit exclude always wins, even on an in-scope IP.
+        if scope.is_host_excluded(name):
+            skipped_scope += 1
+            from netstitch.models import ScopeDecision
+
+            excl_dec = ScopeDecision(
+                target=name,
+                resolved_ip=None,
+                allowed=False,
+                rule_matched="exclude:vhost_host_header",
+                reason=f"Hostname {name} matched an explicit exclude rule",
+            )
+            graph.record_scope_check(excl_dec, action="vhost")
+            graph.record_change(
+                f"out_of_scope_seen:vhost:{addr}:{port_num}:{name}",
+                "out_of_scope_seen",
+                f"{name}@{addr}:{port_num}",
+                detail={"action": "vhost", "reason": excl_dec.reason},
+            )
+            continue
+
         if not allow_host_header_on_scoped_ip:
             if not scope.is_host_explicitly_allowed(name):
                 skipped_scope += 1

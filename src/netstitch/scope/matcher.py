@@ -229,6 +229,22 @@ class ScopeAllowlist:
         if self.is_empty:
             raise ScopeError("Scope allowlist is empty; refusing to operate (C1 fail-closed).")
 
+    def is_host_excluded(self, host: str) -> bool:
+        """Return True if `host` matches an explicit exclude domain or IP rule."""
+        try:
+            token = _normalize_host_token(host)
+        except ScopeError:
+            return True
+        try:
+            ip = normalize_ip(token)
+        except ValueError:
+            ip = None
+        if ip is not None:
+            return self._exclude.match_ip(ip) is not None
+        if not _validate_domain_labels(token):
+            return True
+        return self._exclude.match_domain(token) is not None
+
     def is_host_explicitly_allowed(self, host: str) -> bool:
         """Return True only if `host` matches an explicit domain/IP allow rule (not via DNS fallback).
 
