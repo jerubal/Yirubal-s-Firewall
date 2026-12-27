@@ -2,6 +2,7 @@ package netstitch.burp;
 
 import burp.api.montoya.BurpExtension;
 import burp.api.montoya.MontoyaApi;
+import burp.api.montoya.http.message.HttpHeader;
 import burp.api.montoya.http.message.HttpRequestResponse;
 import burp.api.montoya.http.message.requests.HttpRequest;
 
@@ -96,7 +97,7 @@ public final class NetStitchExtension implements BurpExtension {
 
                 // Single-hop Montoya sendRequest (appears in Logger; does not auto-follow 3xx).
                 HttpRequestResponse rr = api.http().sendRequest(req);
-                if (rr != null && rr.hasResponse()) {
+                if (rr != null && rr.response() != null) {
                     api.siteMap().add(rr);
                     reportRedirectIfPresent(item, rr);
                     ackIds.add(item.id);
@@ -125,7 +126,13 @@ public final class NetStitchExtension implements BurpExtension {
         if (status < 300 || status >= 400) {
             return;
         }
-        String location = rr.response().headerValue("Location");
+        String location = null;
+        for (HttpHeader header : rr.response().headers()) {
+            if ("Location".equalsIgnoreCase(header.name())) {
+                location = header.value();
+                break;
+            }
+        }
         if (location == null || location.isBlank()) {
             return;
         }
