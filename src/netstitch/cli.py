@@ -18,7 +18,9 @@ from netstitch.asymmetry import (
 from netstitch.bridge import BridgeServer, ReverseSyncWorker
 from netstitch.config import ConfigError, NetStitchConfig, load_config
 from netstitch.diff import diff_scans, query_changes
+from netstitch.discovery import ingest_masscan_file
 from netstitch.graph import AssetGraph
+from netstitch.nmap.parser import ParseError
 from netstitch.nmap.runner import NmapExecutionError, run_nmap_scan
 from netstitch.oplog import OperatorLog
 from netstitch.probe import (
@@ -31,8 +33,10 @@ from netstitch.provenance import get_endpoint_provenance, list_provenance
 from netstitch.report import (
     render_html_report,
     render_markdown_report,
+    render_sarif_report,
     write_html_report,
     write_markdown_report,
+    write_sarif_report,
 )
 from netstitch.scope import ScopeAllowlist, ScopeError
 from netstitch.watch import LockfileError, WatchRunner
@@ -141,8 +145,12 @@ def build_parser() -> argparse.ArgumentParser:
     prov_p = sub.add_parser("provenance", parents=[common], help="Inspect endpoint provenance chains (FR-13)")
     prov_p.add_argument("--endpoint-id", type=int, help="Inspect a single endpoint ID")
 
-    report_p = sub.add_parser("report", parents=[common], help="Render deterministic Markdown or HTML report")
-    report_p.add_argument("--format", choices=["markdown", "html"], default="markdown", help="Report format")
+    import_p = sub.add_parser("import-masscan", parents=[common], help="Ingest Masscan JSON/JSONL fast-sweep results (NFR-8)")
+    import_p.add_argument("file", help="Path to Masscan -oJ JSON or JSONL file")
+    import_p.add_argument("--no-handoffs", action="store_true", help="Do not enqueue Burp handoff rows on import")
+
+    report_p = sub.add_parser("report", parents=[common], help="Render deterministic Markdown, HTML, or SARIF 2.1.0 report")
+    report_p.add_argument("--format", choices=["markdown", "html", "sarif"], default="markdown", help="Report format")
     report_p.add_argument("--out", help="Write report to file (mode 0600) instead of stdout")
 
     return parser
@@ -489,26 +497,65 @@ def main(argv: Sequence[str] | None = None) -> int:
             _emit({"command": "provenance", "items": items}, as_json=args.json, text=text)
             return 0
 
+    if args.command == "import-masscan":
+        try:
+            scope = ScopeAllowlist(cfg.scope, cfg.exclude)
+            scope.require_non_empty()
+        except ScopeError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 2
+
+        with AssetGraph(cfg.db_path) as graph:
+            try:
+                scan_id, counts = ingest_masscan_file(
+                    args.file,
+                    scope=scope,
+                    graph=graph,
+                    scheme_map=cfg.port_scheme_map,
+                    enqueue_handoffs=not args.no_handoffs,
+                )
+            except (ParseError, ScopeError) as exc:
+                print(f"error: {exc}", file=sys.stderr)
+                return 1
+            if oplog is not None:
+                oplog.append("cli_import_masscan", scan_id=scan_id, file=args.file, counts=counts)
+            _emit(
+                {"command": "import-masscan", "scan_id": scan_id, "counts": counts},
+                as_json=args.json,
+                text=(
+                    f"masscan import scan_id={scan_id}: hosts={counts['hosts']} "
+                    f"ports={counts['ports']} handoffs={counts['handoffs_enqueued']} "
+                    f"skipped_out_of_scope={counts['skipped_out_of_scope']}"
+                ),
+            )
+            return 0
+
     if args.command == "report":
         with AssetGraph(cfg.db_path) as graph:
-            is_html = args.format == "html"
+            fmt = args.format
             if args.out:
-                out_path = (
-                    write_html_report(graph, args.out)
-                    if is_html
-                    else write_markdown_report(graph, args.out)
-                )
+                if fmt == "html":
+                    out_path = write_html_report(graph, args.out)
+                elif fmt == "sarif":
+                    out_path = write_sarif_report(graph, args.out)
+                else:
+                    out_path = write_markdown_report(graph, args.out)
                 if oplog is not None:
-                    oplog.append("cli_report", output=str(out_path), format=args.format)
+                    oplog.append("cli_report", output=str(out_path), format=fmt)
                 _emit(
-                    {"command": "report", "format": args.format, "output": str(out_path)},
+                    {"command": "report", "format": fmt, "output": str(out_path)},
                     as_json=args.json,
                     text=f"Report written to {out_path}",
                 )
             else:
-                rendered = render_html_report(graph) if is_html else render_markdown_report(graph)
+                if fmt == "html":
+                    rendered = render_html_report(graph)
+                elif fmt == "sarif":
+                    rendered = render_sarif_report(graph)
+                else:
+                    rendered = render_markdown_report(graph)
                 if args.json:
-                    _emit({"command": "report", "format": args.format, "content": rendered}, as_json=True, text="")
+                    _emit({"command": "report", "format": fmt, "content": rendered}, as_json=True, text="")
                 else:
                     print(rendered, end="")
             return 0

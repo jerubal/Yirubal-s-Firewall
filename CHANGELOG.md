@@ -2,6 +2,16 @@
 
 All notable changes to NetStitch are documented in this file.
 
+## [0.2.0] — 2026-12-28
+
+### Added
+- **Masscan fast-sweep discovery adapter (`NFR-8`):** `netstitch.discovery.masscan` (`parse_masscan_json`, `ingest_masscan_file`) and CLI `netstitch import-masscan <file>` ingesting Masscan `-oJ` JSON arrays and streaming JSONL (including trailing commas, IPv4-mapped IPv6, and `{"finished": 1}` trailers) into the normalized `ParsedScan` model with strict per-host `C1` scope enforcement.
+- **SARIF 2.1.0 report export:** `netstitch.report.sarif` (`build_sarif_dict`, `render_sarif_report`, `write_sarif_report`) and CLI `netstitch report --format sarif` emitting deterministic, secret-free SARIF 2.1.0 with `partialFingerprints` for CI/CD and defect trackers.
+- **Live Docker Lab E2E CI job:** `lab/verify_e2e.py` + `lab/nginx/Dockerfile.tls` (prebaked `openssl` for air-gapped `internal: true` runs) running real `nmap`, TLS `h2` ALPN, `ssl-cert` SAN salvage, SNI vhost replay, WebSocket `101`, `h2c`, TCP echo, diff, reports, and invariants `I-1`–`I-3`.
+
+### Fixed
+- **`FR-3` `guess_scheme()` on Nmap table names (`4ff1cdf`):** Only definite non-web services (`ssh`, `ftp`, `mysql`, etc.) return `None`; unknown and historical table-named ports (e.g., `8081` → `blackice-icecap`, `9200` → `wap-wsp`, `8500` → `fmtp`) now properly fall back to the curated `(port → scheme)` map.
+
 ## [0.1.0] — 2026-12-27
 
 First CI-verified release implementing [NetStitch_SRS_v0.4.md](./NetStitch_SRS_v0.4.md) (`FR-1`–`FR-19`, `NFR-1`–`NFR-8`, `I-1`–`I-4`).
