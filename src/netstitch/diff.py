@@ -158,6 +158,29 @@ def diff_scans(
 
     for key in sorted(set(ports_before) & set(ports_after)):
         addr, proto, portid = key
+        old_state = str(ports_before[key]["state"])
+        new_state = str(ports_after[key]["state"])
+        if old_state == "open" and new_state in ("closed", "filtered"):
+            _emit(
+                "gone_port",
+                f"{addr}:{portid}/{proto}",
+                {
+                    "prior_state": old_state,
+                    "new_state": new_state,
+                    "prior_version": ports_before[key]["version"],
+                },
+            )
+        elif old_state in ("closed", "filtered") and new_state == "open":
+            _emit(
+                "new_port",
+                f"{addr}:{portid}/{proto}",
+                {
+                    "prior_state": old_state,
+                    "state": new_state,
+                    "service": ports_after[key]["service_name"],
+                    "version": ports_after[key]["version"],
+                },
+            )
         old_v = ports_before[key]["version"] or ""
         new_v = ports_after[key]["version"] or ""
         if old_v != new_v:

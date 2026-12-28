@@ -271,6 +271,87 @@ class ScopeAllowlist:
             return False
         return self._allow.match_domain(token) is not None
 
+    def check_cidr(self, cidr: str) -> tuple[ScopeDecision, tuple[str, ...]]:
+        """Validate a CIDR scan target against allow/exclude networks.
+
+        Returns `(decision, nmap_excludes)` where `nmap_excludes` lists any
+        explicit IP/CIDR exclude rules that overlap the target CIDR so Nmap
+        can be invoked with `--exclude <list>` (preserving C1 without blocking
+        valid `/24 --exclude .1` scans).
+        """
+        if self._allow.is_empty:
+            return (
+                ScopeDecision(
+                    target=cidr,
+                    resolved_ip=None,
+                    allowed=False,
+                    rule_matched="empty_scope_fail_closed",
+                    reason="Scope allowlist is empty",
+                ),
+                (),
+            )
+        try:
+            net = _normalize_network(cidr)
+        except ValueError as exc:
+            return (
+                ScopeDecision(
+                    target=cidr,
+                    resolved_ip=None,
+                    allowed=False,
+                    rule_matched="invalid_target",
+                    reason=f"Invalid CIDR target {cidr!r}: {exc}",
+                ),
+                (),
+            )
+
+        # Target CIDR must be completely contained within at least one allow network.
+        matched_allow: str | None = None
+        for allow_net in self._allow.networks:
+            if allow_net.version == net.version and net.subnet_of(allow_net):
+                matched_allow = str(allow_net)
+                break
+        if matched_allow is None:
+            return (
+                ScopeDecision(
+                    target=cidr,
+                    resolved_ip=str(net.network_address),
+                    allowed=False,
+                    rule_matched="default_deny",
+                    reason=f"CIDR {net} is not contained within any allowlist network",
+                ),
+                (),
+            )
+
+        # If target CIDR is entirely inside an exclude network, deny outright.
+        overlapping_excludes: list[str] = []
+        for excl_net in self._exclude.networks:
+            if excl_net.version != net.version:
+                continue
+            if net.subnet_of(excl_net):
+                return (
+                    ScopeDecision(
+                        target=cidr,
+                        resolved_ip=str(net.network_address),
+                        allowed=False,
+                        rule_matched=f"exclude:{excl_net}",
+                        reason=f"CIDR {net} is completely excluded by {excl_net}",
+                    ),
+                    (),
+                )
+            if net.overlaps(excl_net):
+                overlapping_excludes.append(str(excl_net))
+
+        return (
+            ScopeDecision(
+                target=cidr,
+                resolved_ip=str(net),
+                allowed=True,
+                rule_matched=f"allow:{matched_allow}",
+                reason=f"CIDR {net} contained in allow rule {matched_allow}",
+            ),
+            tuple(overlapping_excludes),
+        )
+
     def check_target(
         self,
         target: str,

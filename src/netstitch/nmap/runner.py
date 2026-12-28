@@ -72,6 +72,7 @@ def build_nmap_argv(
     timing: str = "T3",
     script_timeout: str = "15s",
     nmap_bin: str = "nmap",
+    excludes: Sequence[str] = (),
 ) -> list[str]:
     """Construct a safe, controlled Nmap argv with `--` before targets."""
     if profile not in ("standard", "full_state"):
@@ -86,6 +87,7 @@ def build_nmap_argv(
         raise ScopeError("At least one target is required")
 
     validated_targets = [validate_nmap_target(t) for t in targets]
+    validated_excludes = [validate_nmap_target(e) for e in excludes]
 
     argv = [
         nmap_bin,
@@ -95,6 +97,8 @@ def build_nmap_argv(
     if profile == "standard":
         argv.append("--open")
     argv.extend(_port_spec_to_args(port_spec))
+    if validated_excludes:
+        argv.extend(["--exclude", ",".join(validated_excludes)])
     argv.extend(
         [
             f"-{timing}",
@@ -144,11 +148,40 @@ def run_nmap_scan(
     scope.require_non_empty()
 
     allowed_targets: list[str] = []
+    nmap_excludes: list[str] = []
+    seen_excludes: set[str] = set()
     for raw_target in targets:
+        if "/" in raw_target:
+            decision, overlapping = scope.check_cidr(raw_target)
+            graph.record_scope_check(decision, action="nmap")
+            if decision.allowed:
+                allowed_targets.append(validate_nmap_target(raw_target))
+                for ex in overlapping:
+                    if ex not in seen_excludes:
+                        seen_excludes.add(ex)
+                        nmap_excludes.append(ex)
+            else:
+                graph.record_change(
+                    f"out_of_scope_seen:nmap:{raw_target}",
+                    "out_of_scope_seen",
+                    raw_target,
+                    detail={"action": "nmap", "reason": decision.reason},
+                )
+            continue
+
         decision = scope.check_target(raw_target, resolver=resolver)
         graph.record_scope_check(decision, action="nmap")
         if decision.allowed:
-            allowed_targets.append(validate_nmap_target(raw_target))
+            validated = validate_nmap_target(raw_target)
+            # If allowed only by IP/CIDR rule (not explicit domain rule), pass resolved IP
+            # to Nmap to avoid DNS-rebinding TOCTOU between Python check and Nmap launch.
+            if (
+                decision.resolved_ip
+                and not scope.is_host_explicitly_allowed(validated)
+            ):
+                allowed_targets.append(decision.resolved_ip)
+            else:
+                allowed_targets.append(validated)
         else:
             graph.record_change(
                 f"out_of_scope_seen:nmap:{raw_target}",
@@ -169,6 +202,7 @@ def run_nmap_scan(
         timing=cfg.nmap_timing,
         script_timeout=cfg.nmap_script_timeout,
         nmap_bin=cfg.nmap_bin,
+        excludes=nmap_excludes,
     )
 
     scan_id = graph.create_scan(

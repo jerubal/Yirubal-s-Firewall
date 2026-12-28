@@ -136,6 +136,40 @@ class TestNmapRunner(unittest.TestCase):
             self.assertEqual(row["exit_code"], 0)
             self.assertIn("10.0.0.10", row["argv_json"])
 
+    def test_cidr_scan_target_passes_nmap_exclude_and_denies_wider_cidr(self) -> None:
+        scope = ScopeAllowlist(["10.0.0.0/24"], exclude=["10.0.0.1", "10.0.0.250"])
+        with AssetGraph(":memory:") as graph:
+            # Valid /24 inside /24 allowlist with overlapping excludes -> allowed with --exclude.
+            _, _, argv = run_nmap_scan(
+                ["10.0.0.0/24"],
+                scope=scope,
+                graph=graph,
+                dry_run=True,
+            )
+            self.assertIn("--exclude", argv)
+            excl_idx = argv.index("--exclude")
+            self.assertEqual(argv[excl_idx + 1], "10.0.0.1/32,10.0.0.250/32")
+            self.assertEqual(argv[-2:], ["--", "10.0.0.0/24"])
+
+            # Wider /16 CIDR than /24 allowlist -> denied.
+            with self.assertRaises(ScopeError):
+                run_nmap_scan(["10.0.0.0/16"], scope=scope, graph=graph, dry_run=True)
+
+            # Hostname matched only via IP allowlist -> passes resolved IP to Nmap (anti-TOCTOU).
+            _, _, argv_ip = run_nmap_scan(
+                ["internal.corp"],
+                scope=scope,
+                graph=graph,
+                dry_run=True,
+                resolver=lambda _h: ["10.0.0.42"],
+            )
+            self.assertEqual(argv_ip[-2:], ["--", "10.0.0.42"])
+
+            # Completely excluded CIDR -> denied.
+            full_excl = ScopeAllowlist(["10.0.0.0/24"], exclude=["10.0.0.0/24"])
+            with self.assertRaises(ScopeError):
+                run_nmap_scan(["10.0.0.0/24"], scope=full_excl, graph=graph, dry_run=True)
+
     def test_successful_scan_ingests_and_failures_raise_loudly(self) -> None:
         xml_bytes = (FIXTURES / "nmap_104_basic.xml").read_bytes()
         scope = ScopeAllowlist(["10.0.0.0/24"])

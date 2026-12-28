@@ -55,5 +55,9 @@ class SessionProfileTest {
                 SessionProfile.fromJson("{\"name\":\"x\",\"origin_scope\":[],\"headers\":{\"Cookie\":\"a=b\"}}"));
         assertThrows(IllegalArgumentException.class, () ->
                 SessionProfile.fromJson("{\"name\":\"x\",\"origin_scope\":[\"https://a.example\"],\"headers\":{}}"));
+        assertThrows(IllegalArgumentException.class, () ->
+                SessionProfile.fromJson("{\"name\":\"x\",\"origin_scope\":[\"http://\"],\"headers\":{\"Cookie\":\"a=b\"}}"));
+        assertThrows(IllegalArgumentException.class, () ->
+                SessionProfile.fromJson("{\"name\":\"x\",\"origin_scope\":[\"ftp://a.example\"],\"headers\":{\"Cookie\":\"a=b\"}}"));
     }
 }

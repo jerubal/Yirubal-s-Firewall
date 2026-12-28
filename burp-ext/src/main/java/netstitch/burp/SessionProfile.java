@@ -127,7 +127,13 @@ public final class SessionProfile {
     private static String normalizeRule(String raw) {
         if (raw.contains("://")) {
             URI uri = URI.create(raw);
+            if (uri.getScheme() == null || uri.getHost() == null) {
+                throw new IllegalArgumentException("Invalid origin_scope URI: " + raw);
+            }
             String scheme = uri.getScheme().toLowerCase(Locale.ROOT);
+            if (!"http".equals(scheme) && !"https".equals(scheme)) {
+                throw new IllegalArgumentException("Unsupported origin_scope scheme: " + scheme);
+            }
             String host = stripTrailingDot(uri.getHost().toLowerCase(Locale.ROOT));
             return formatOrigin(scheme, host, uri.getPort());
         }

@@ -133,6 +133,22 @@ class TestAsymmetryAndDiff(unittest.TestCase):
             recent = query_changes(graph, since="1h", now=now)
             self.assertGreaterEqual(len(recent), 3)
 
+            # Full-state transition: open -> closed emits gone_port; filtered -> open emits new_port.
+            p_filt = graph.upsert_port(h1, "tcp", 8080, "filtered", reason="no-response")
+            s4 = graph.create_scan(profile="full_state", port_spec="80,8080", scope=["10.0.0.0/24"])
+            s5 = graph.create_scan(profile="full_state", port_spec="80,8080", scope=["10.0.0.0/24"])
+            graph.conn.executemany(
+                "INSERT INTO scan_port VALUES (?, ?, ?, 'syn-ack', 'http', '1.0')",
+                [(s4, p80, "open"), (s4, p_filt, "filtered")],
+            )
+            graph.conn.executemany(
+                "INSERT INTO scan_port VALUES (?, ?, ?, 'reset', 'http', '1.0')",
+                [(s5, p80, "closed"), (s5, p_filt, "open")],
+            )
+            ev_state = {(e["kind"], e["subject"]) for e in diff_scans(graph, s4, s5)}
+            self.assertIn(("gone_port", "10.0.0.10:80/tcp"), ev_state)
+            self.assertIn(("new_port", "10.0.0.10:8080/tcp"), ev_state)
+
     def test_reverse_sync_worker_in_scope_and_out_of_scope(self) -> None:
         xml_bytes = (FIXTURES / "nmap_104_basic.xml").read_bytes()
         calls: list[list[str]] = []

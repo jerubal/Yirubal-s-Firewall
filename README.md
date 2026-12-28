@@ -4,6 +4,8 @@
 
 Unified Network–Web Attack Surface Stitching Tool — implementing the finalized [NetStitch_SRS_v0.4.md](./NetStitch_SRS_v0.4.md) (`v0.3.0`).
 
+> *Repository naming note:* This project's GitHub repository is named `Yirubal-s-Firewall`; the tool, Python package, CLI binary (`netstitch`), and Burp extension are branded **NetStitch**.
+
 ## Implemented Architecture (`FR-1`–`FR-19`)
 
 - **P0 — Foundation:** `netstitch.models`, `netstitch.scope` (fail-closed IPv4/IPv6 CIDR & domain allowlist/denylist, post-DNS rebinding guard, anti-argv-injection), `netstitch.graph` (SQLite WAL schema v1, Appendix A DDL, migrations, idempotent upserts, sentinel uniqueness, handoff leasing), `netstitch.nmap.parser` (XML `1.04+`/`1.05`, `ssl-cert` SAN salvage, XXE/entity guard), `netstitch.nmap.scheme`.
