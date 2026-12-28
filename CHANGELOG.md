@@ -2,6 +2,11 @@
 
 All notable changes to NetStitch are documented in this file.
 
+## [0.3.0] — 2026-12-28
+
+### Added
+- **Burp Suite UI Tab (`burp-ext/`):** themed **NetStitch** tab registered via Montoya `2023.1` `UserInterface.registerSuiteTab` (`NetStitchTab.java`, `ExtensionStatus.java`, `ExtensionStatusTest.java`) with live bridge status (`CONNECTED` / `OFFLINE` / `PAUSED` / `NO TOKEN`), Pause/Resume polling toggle, handoff/redirect/session-replay counters, bounded 100-entry UTC activity table, and runtime Load/Clear `FR-9` Session JSON controls (metadata only — zero secret values stored or displayed per `I-4`). Deregisters cleanly on extension unload.
+
 ## [0.2.0] — 2026-12-28
 
 ### Added

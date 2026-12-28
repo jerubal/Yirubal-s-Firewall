@@ -33,4 +33,5 @@ When running `netstitch serve` inside WSL2 and Burp on Windows:
 - Adds `origin_scope` to Burp's Target Scope (`api.scope().includeInScope`).
 - Sends single-hop requests via `api.http().sendRequest(request)` (respecting `Host` override for `vhost` and appearing in **Logger** and **Target Site Map** via `api.siteMap().add()`).
 - Never blindly follows `3xx` redirects: reports redirect targets back via `POST /observe` for `C1` scope enforcement.
-- Stops the poller within 2 seconds on extension unload.
+- Stops the poller within 2 seconds on extension unload and deregisters the suite tab cleanly.
+- Registers a themed **NetStitch** UI tab (`api.userInterface().registerSuiteTab`) displaying bridge state (`CONNECTED` / `OFFLINE` / `PAUSED` / `NO TOKEN`), Pause/Resume toggle, handoff/redirect/session-replay counters, bounded recent activity log, and live **Load/Clear FR-9 Session JSON** controls (metadata only — secrets stay in memory and are never rendered or logged).

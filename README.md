@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/jerubal/Yirubal-s-Firewall/actions/workflows/ci.yml/badge.svg)](https://github.com/jerubal/Yirubal-s-Firewall/actions/workflows/ci.yml)
 
-Unified Network–Web Attack Surface Stitching Tool — implementing the finalized [NetStitch_SRS_v0.4.md](./NetStitch_SRS_v0.4.md) (`v0.2.0`).
+Unified Network–Web Attack Surface Stitching Tool — implementing the finalized [NetStitch_SRS_v0.4.md](./NetStitch_SRS_v0.4.md) (`v0.3.0`).
 
 ## Implemented Architecture (`FR-1`–`FR-19`)
 
@@ -11,6 +11,7 @@ Unified Network–Web Attack Surface Stitching Tool — implementing the finaliz
 - **P2 — Differentiators:** `netstitch.oplog` (redacted UTC JSONL), `netstitch.probe` (per-IP `TrafficGovernor`, active fingerprinting `http`/`https`/`h2`/`h2c`/`ws`/`wss`/`non-http`, optional `cryptography` DER X.509 SAN extractor, SNI-aware vhost replay with noise normalization & strict exclude precedence), `netstitch.asymmetry` (`ASYM_FILTERED`, `ASYM_OPEN_DROP`, `ASYM_REASON_DIFF`), `netstitch.diff` (scan-scope-aware diffing), `netstitch.bridge.reverse_sync`.
 - **P3 — Advanced Workflows:** `netstitch.session` & `burp-ext/.../SessionProfile.java` (origin-scoped named auth profiles / "master request", memory-only secrets, cookie + JWT support via `NETSTITCH_SESSION_FILE`), `netstitch.provenance` (full chain resolver + `GET /provenance`), `netstitch.watch` (cross-platform lockfile, headless loop / `--once` cron mode, graceful shutdown, retention pruning), `netstitch.report.html` (XSS-safe self-contained HTML report).
 - **v0.2.0 Additions:** `netstitch.discovery.masscan` (`NFR-8` fast-sweep `-oJ` JSON/JSONL adapter via `netstitch import-masscan`), `netstitch.report.sarif` (SARIF 2.1.0 CI/CD export via `netstitch report --format sarif`), and live Docker Lab E2E CI (`lab/verify_e2e.py`).
+- **v0.3.0 Additions:** themed **NetStitch** Burp Suite UI tab (`NetStitchTab.java` / `ExtensionStatus.java`) with bridge status, Pause/Resume toggle, live metrics, bounded activity log, and secret-free runtime `FR-9` session loader.
 
 ## Quick Start
 

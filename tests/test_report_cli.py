@@ -56,7 +56,7 @@ class TestReportAndCLI(unittest.TestCase):
         with redirect_stdout(out_buf), self.assertRaises(SystemExit) as ctx:
             cli_main(["--version"])
         self.assertEqual(ctx.exception.code, 0)
-        self.assertIn("netstitch 0.2.0", out_buf.getvalue())
+        self.assertIn("netstitch 0.3.0", out_buf.getvalue())
 
     def test_cli_scan_dry_run_and_report_json(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
